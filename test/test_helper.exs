@@ -1,4 +1,6 @@
 Mox.defmock(Wanda.Messaging.Adapters.Mock, for: Wanda.Messaging.Adapters.Behaviour)
+Mox.defmock(Wanda.Workflows.Actions.Mock, for: Wanda.Workflows.Actions)
+Application.put_env(:wanda, Wanda.Workflows.Actions, Wanda.Workflows.Actions.Mock)
 Application.put_env(:wanda, :messaging, adapter: Wanda.Messaging.Adapters.Mock)
 
 Mox.defmock(Wanda.Executions.ServerMock, for: Wanda.Executions.ServerBehaviour)

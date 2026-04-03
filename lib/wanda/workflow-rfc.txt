@@ -1,0 +1,94 @@
+This is Wanda, an elixir application server that acts as a check engine. The role of Wanda is to dispatch request to 
+agents, which are daemon applications running on a fleet of hosts.
+Agents can GATHER informations and execute OPERATIONS. They eexpose a catalog of both gatherer and operations.
+Wanda connects with the agents via a rabbitmq server, and it uses queues in a RPC manner to ask a specific agent on a host
+to either gather some data or execute an operation. Each agent has an ID.
+
+Wanda receive a request for gather/operate on a single host or into a list of hosts (cluster).
+
+In the /checks folder there are some yaml files. Each yaml file describes a check done by comparing the gathered values.
+The comparation is done using RHAI scripting language (https://rhai.rs/). The expectations in the check files are actualy rhai scripts
+
+The current flow is:
+- a check is requested to Wanda
+- Wanda parses the yaml and extracts the gahtered needed 
+- Wanda dispatches the gather requests to the agents and collects the results
+- once the results are collected, wanda evaluates the RHAI scripts inside the yaml file, using the gathered results as arguments (passed as values in the `facts` variable in the script)
+
+The important part is that the RHAI script is evalued one time, once all the data are fetched.
+
+----
+
+I want to build a workflow engine that mixes gather and operations requests. To do so, the workflow must handle async code execution. Or just simulate it.
+I want the workflow engine to work as Temporal.io: 
+* the workflow is a RHAI script (not a yaml)
+* the workflow declares a `workflow(...args)` function at the top level
+* a `call(host_id, type, name, ...args)` function is available to use inside the workflow function. The `call` function is the one that ask the engine to perform a request
+  for example: `call("xxx", "gatherer", "saptune@v1", "status")` will request the gather saptune@v1 to the xxx host, passing "status" as argument, `call("xxx","operation", "saptuneapplysolutions@v1")`
+  will request the operation to the given host.
+* the result of `call` is always the result of the operation/gatherer
+* the workflow works like this:
+    * each time a workflow is requested, it has a unique workflow-execution-id has assigned
+    * each workflow execution has many workflow-run
+    * a workflow run is the single evaluation of the RHAI script
+    * before every workflow-run, all the call-invocation records for the workflow-execution-id are fetched from the database (more on the persistance later)
+    * for every workflow-run, a definition of `call` function is provided. Such a definition contains the dataset for the list of call-invocations record
+    * the RHAI script is evaluated and can have only two output:
+        * the run completed, than the workflow-execution is completed too and the result can be provided to the user
+        * the run has been interrupted by `call`, because an invocation for which a call-invocation record does not exist have been evaluated in the script
+    * in case of interruption, the engine performs the operation/gather request to the host agent using the rabbitmq rpc channel as usual. the workflow-execution is pending now
+    * once the result come back from the request, the result is added to the call-invocation record and a new workflow-run start
+    * this time, pre-loading the call-invocation records will contain the newly added result, thus the RHAI evaluation will go forward toward either completion or the next interrupt
+    * this goes on and on 
+* internally, `call` works like this:
+  * it mantains an index of the times it has been executed. Each call-invocations record has: incremental index, args list, result, workflow-execution-id (same for all call-invocations inside a single workflow executuion)
+  * `call` implementation inside the RHAI script come with the pre-loaded list of previous call-invocation for that workflow-id
+  * when the RHAI script is executed, and `call` invoked, it either:
+    * increment the internal invocation counter and return the `result` value, if the call-invocation record for that counter exists
+    * interrupt the workflow execution
+  
+Example:
+
+the following is a possible simple workflow implementation:
+
+fn workflow(host_id, "solution") {
+    let status = call(host_id, "gatherer", "saptune@v1", "status")
+
+    if status == "ok" {
+        let result = call("operation", "saptunesolutionapply@v1", "solution")
+
+        return result
+    }
+
+    return "cannot apply solution"
+}
+
+These are the iterations that such a script will follow, assuming abc123 is the workflow-execution-id assigned
+
+Step 0:
+arguments: ["host_1"]
+call-invocations: []
+output: INTERRUPT ["host_1", "gatherer", "saptune@v1", "status"]
+
+Step 1:
+arguments: ["host_1"]
+call-invocations: [
+    {call-invocation-id:1, args: ["host_1", "gatherer", "saptune@v1", "status"], result: "ok"} // assuming the gather operation returned ok
+]
+output: INTERRUPT ["host_1", "operation", "saptunesolutionapply@v1", "solution"]
+
+Step 2:
+arguments: ["host_1"]
+call-invocations: [
+    {call-invocation-id:1, args: ["host_1", "gatherer", "saptune@v1", "status"], result: "ok"},
+    {call-invocation-id:2, args: ["host_1", "operation", "saptunesolutionapply@v1", "solution"], result: "applied"} // assuming the operation request returned applied 
+]
+output: "applied"
+
+
+For the persistance layer, we can use the same postgres database as Wanda. We can create a table Workflows which keep track of the Workflow executions, and a table CallInvocations
+
+
+---
+
+You are an experienced software engineer. We are working together to produce a PoC for workflows. Let's plan the changes needed on the codebase in order to have a working PoC. For now, for the sake of reducing complexity, we can avoid thinking about edge cases and punctual input validation

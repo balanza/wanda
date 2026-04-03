@@ -49,6 +49,18 @@ defmodule Wanda.Policy do
     )
   end
 
+  defp handle(%FactsGathered{group_id: "workflow:" <> _ = group_id} = message) do
+    IO.inspect(message, label: "Handling FactsGathered for workflow")
+    %{facts_gathered: facts_gathered} = Mapper.from_facts_gathererd(message)
+
+    [_prefix, workflow_execution_id, action_index_str] = String.split(group_id, ":")
+    action_index = String.to_integer(action_index_str)
+
+    result = extract_workflow_fact_result(facts_gathered)
+
+    Wanda.Workflows.Server.receive_action_result(workflow_execution_id, action_index, result)
+  end
+
   defp handle(%FactsGathered{} = message) do
     %{
       execution_id: execution_id,
@@ -90,6 +102,17 @@ defmodule Wanda.Policy do
     end
   end
 
+  defp handle(%OperatorExecutionCompleted{group_id: "workflow:" <> _ = group_id} = message) do
+    %{operator_result: operator_result} = Mapper.from_operator_execution_completed(message)
+
+    [_prefix, workflow_execution_id, action_index_str] = String.split(group_id, ":")
+    action_index = String.to_integer(action_index_str)
+
+    result = extract_workflow_operator_result(operator_result)
+
+    Wanda.Workflows.Server.receive_action_result(workflow_execution_id, action_index, result)
+  end
+
   defp handle(%OperatorExecutionCompleted{} = message) do
     %{
       operation_id: operation_id,
@@ -106,6 +129,30 @@ defmodule Wanda.Policy do
       agent_id,
       operator_result
     )
+  end
+
+  defp extract_workflow_operator_result(%Wanda.Operations.OperatorResult{
+         phase: phase,
+         diff: diff
+       }) do
+    %{"phase" => to_string(phase), "diff" => diff}
+  end
+
+  defp extract_workflow_operator_result(%Wanda.Operations.OperatorError{
+         phase: phase,
+         message: message
+       }) do
+    %{"error" => message, "phase" => to_string(phase)}
+  end
+
+  defp extract_workflow_fact_result(facts_gathered) do
+    IO.inspect(facts_gathered, label: "Extracting workflow fact result")
+
+    case facts_gathered do
+      [%Wanda.Executions.Fact{value: value}] -> value
+      [%Wanda.Executions.FactError{message: message}] -> %{"error" => message}
+      _ -> %{"error" => "unexpected gatherer response"}
+    end
   end
 
   defp execution_server_impl,

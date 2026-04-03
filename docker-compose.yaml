@@ -4,8 +4,8 @@ services:
   rabbitmq:
     volumes:
       - ./container_fixtures/rabbitmq/certs/ca_certificate.pem:/etc/ssl/certs/ca_certificate.pem
-      - ./container_fixtures/rabbitmq/certs/server_rabbit.trento.local_key.pem:/var/lib/rabbitmq/server_rabbit.trento.local_key.pem
-      - ./container_fixtures/rabbitmq/certs/server_rabbit.trento.local_certificate.pem:/var/lib/rabbitmq/server_rabbit.trento.local_certificate.pem
+      - ./container_fixtures/rabbitmq/certs/server_rabbit.trento.local_key.pem:/etc/ssl/certs/server_rabbit.trento.local_key.pem
+      - ./container_fixtures/rabbitmq/certs/server_rabbit.trento.local_certificate.pem:/etc/ssl/certs/server_rabbit.trento.local_certificate.pem
       - ./container_fixtures/rabbitmq/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf
     image: rabbitmq:3.12.6-management-alpine
     ports:
@@ -15,6 +15,11 @@ services:
     environment:
       RABBITMQ_DEFAULT_USER: wanda
       RABBITMQ_DEFAULT_PASS: wanda
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
   postgres:
     image: postgres:15
     environment:
@@ -25,6 +30,13 @@ services:
       - 5434:5432
     volumes:
       - pg_data:/var/lib/postgresql/data
+  agent01:
+    build:
+      context: ./container_fixtures/agent01
+      dockerfile: Dockerfile
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
 
 volumes:
   pg_data:

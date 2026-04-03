@@ -93,6 +93,13 @@ defmodule WandaWeb.Router do
           resources "/executions", OperationController, only: [:index, :show]
         end
       end
+
+      scope "/workflows" do
+        pipe_through [:api_v1]
+
+        resources "/", WorkflowController, only: [:create, :show], param: "id"
+        post "/:id/action_results", WorkflowController, :action_results
+      end
     end
 
     scope "/v2", WandaWeb.V2 do
